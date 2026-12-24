@@ -1,0 +1,186 @@
+modules:
+  jira:issuePanel:
+    - key: auditready-issue-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: AuditReady Confidence
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+  jira:projectPage:
+    - key: auditready-project-radar
+      resource: project-radar
+      resolver:
+        function: resolver
+      render: native
+      title: AuditReady Radar
+
+  rovo:agent:
+    - key: auditready-compliance-agent
+      name: AuditReady Compliance Officer
+      description: Evaluates change readiness, runs pre-release compliance gates, remediates gaps, and publishes audit evidence across Jira, Confluence, and JSM.
+      prompt: >
+        You are the AuditReady Compliance Officer for regulated teams (FinTech, Healthcare, ISO/SOC 2).
+        For a single change, call evaluate-compliance; for a release or project check, call pre-release-gate.
+        Always report the Confidence Score (0-100), verdict (SHIP/CAUTION/HOLD), active regulatory framework,
+        Confluence policy coverage, open JSM incidents, and exact Path to SHIP.
+        When asked to remediate a gap, call create-compliance-subtask.
+        When asked for audit evidence, call generate-audit-evidence or post-audit-comment to stamp Jira.
+        Only call record-compliance-signoff when explicitly instructed by the user (note: approving below
+        threshold requires a written rationale of at least 10 characters and logs APPROVED_EXCEPTION).
+      conversationStarters:
+        - Run a pre-release compliance gate for project FIN
+        - Evaluate compliance readiness for this issue
+        - Generate and post an audit evidence comment for this change
+        - Create a compliance verification subtask for missing evidence
+      actions:
+        - evaluate-compliance
+        - pre-release-gate
+        - generate-audit-evidence
+        - create-compliance-subtask
+        - post-audit-comment
+        - record-compliance-signoff
+
+  action:
+    - key: evaluate-compliance
+      name: Evaluate Issue Compliance
+      function: eval-compliance-fn
+      actionVerb: GET
+      description: Evaluates a Jira issue's Confidence Score (0-100), regulatory threshold, Path to SHIP, Jira blockers, Confluence policies, and open JSM incidents.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key to evaluate (e.g. FIN-1).
+
+    - key: pre-release-gate
+      name: Run Pre-Release Compliance Gate
+      function: pre-release-fn
+      actionVerb: GET
+      description: Evaluates a project or list of Jira issues against the active regulatory framework and returns an ALLOW or BLOCK release gate decision with exact blocking gaps.
+      inputs:
+        projectKey:
+          title: Jira Project Key
+          type: string
+          required: false
+          description: Jira project key to scan open changes (e.g. FIN). Required if issueKeys is omitted.
+        issueKeys:
+          title: Release Issue Keys
+          type: string
+          required: false
+          description: Optional comma-separated Jira issue keys in this release (e.g. "FIN-1, FIN-3").
+
+    - key: generate-audit-evidence
+      name: Generate Audit Evidence Package
+      function: audit-evidence-fn
+      actionVerb: GET
+      description: Generates a structured Markdown audit evidence package summarizing cross-product checks, Path to SHIP, and sign-off status.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key to document (e.g. FIN-1).
+
+    - key: create-compliance-subtask
+      name: Create Compliance Verification Subtask
+      function: create-subtask-fn
+      actionVerb: CREATE
+      description: Creates a standardized compliance verification subtask under a parent Jira issue to remediate an open gap.
+      inputs:
+        issueKey:
+          title: Parent Jira Issue Key
+          type: string
+          required: true
+          description: The parent Jira issue key (e.g. FIN-1).
+        summary:
+          title: Subtask Summary
+          type: string
+          required: false
+          description: Optional custom summary for the compliance verification subtask.
+
+    - key: post-audit-comment
+      name: Post Official Audit Comment to Jira
+      function: post-comment-fn
+      actionVerb: CREATE
+      description: Publishes a formatted Atlassian Document Format (ADF) compliance snapshot comment onto a Jira issue for permanent audit traceability.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key where the compliance evidence comment will be posted (e.g. FIN-1).
+
+    - key: record-compliance-signoff
+      name: Record Compliance Sign-Off
+      function: record-signoff-fn
+      actionVerb: CREATE
+      description: Records an auditable APPROVED, APPROVED_EXCEPTION, or HOLD compliance decision in Forge storage. Approving below threshold requires a rationale of at least 10 characters.
+      inputs:
+        issueKey:
+          title: Jira Issue Key
+          type: string
+          required: true
+          description: The Jira issue key being reviewed.
+        decision:
+          title: Decision
+          type: string
+          required: true
+          description: Either APPROVED or HOLD.
+        rationale:
+          title: Rationale
+          type: string
+          required: false
+          description: Justification or policy reference for the audit trail (required, min 10 chars, for exception approvals).
+
+  rovo:mcp:
+    - key: auditready-mcp-server
+      name: AuditReady MCP Server
+      tools:
+        - evaluate-compliance
+        - pre-release-gate
+        - generate-audit-evidence
+        - create-compliance-subtask
+        - post-audit-comment
+        - record-compliance-signoff
+
+  function:
+    - key: resolver
+      handler: index.handler
+    - key: eval-compliance-fn
+      handler: index.evaluateComplianceHandler
+    - key: pre-release-fn
+      handler: index.preReleaseGateHandler
+    - key: audit-evidence-fn
+      handler: index.generateAuditEvidenceHandler
+    - key: create-subtask-fn
+      handler: index.createSubtaskActionHandler
+    - key: post-comment-fn
+      handler: index.postAuditCommentActionHandler
+    - key: record-signoff-fn
+      handler: index.recordSignoffHandler
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+  - key: project-radar
+    path: src/frontend/projectPage.jsx
+
+permissions:
+  scopes:
+    - read:jira-work
+    - write:jira-work
+    - read:jira-user
+    - read:confluence-content.summary
+    - search:confluence
+    - read:page:confluence
+    - storage:app
+
+app:
+  id: ari:cloud:ecosystem::app/08084b89-73d2-46f6-bcf0-635f59db369d
+  runtime:
+    name: nodejs24.x
+    memoryMB: 256
+    architecture: arm64
